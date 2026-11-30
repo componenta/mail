@@ -1,0 +1,42 @@
+{
+    "name": "componenta/mail",
+    "description": "Transport-independent electronic mail messages, envelopes and submission contracts.",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.5"
+    },
+    "suggest": {
+        "ext-intl": "Required for conversion of Unicode domain names to IDNA ASCII labels."
+    },
+    "require-dev": {
+        "pestphp/pest": "^4.0",
+        "phpstan/phpstan": "^2.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Componenta\\Mail\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Componenta\\Mail\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "@php vendor/bin/pest",
+        "verify": "@php tests/verify.php",
+        "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress",
+        "check": [
+            "@test",
+            "@verify",
+            "@analyse"
+        ]
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    }
+}
