@@ -16,6 +16,16 @@ final readonly class Headers
     /** @param array<string, string> $values */
     public function __construct(array $values = [])
     {
+        $this->values = self::normalize($values);
+    }
+
+    /**
+     * Validate the actual PHP array at the boundary; PHPDoc types are not runtime checks.
+     * @param array<array-key, mixed> $values
+     * @return array<string, string>
+     */
+    private static function normalize(array $values): array
+    {
         $normalized = [];
         foreach ($values as $name => $value) {
             if (!is_string($name) || !is_string($value)
@@ -35,7 +45,7 @@ final readonly class Headers
             Field::singleLine($value, 'Header value');
             $normalized[$key] = $value;
         }
-        $this->values = $normalized;
+        return $normalized;
     }
 
     public function get(string $name): ?string

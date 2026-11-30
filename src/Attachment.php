@@ -24,7 +24,7 @@ final readonly class Attachment
             throw new InvalidMessageException('Attachment filename must be a non-empty basename.');
         }
         // Only concrete MIME type/subtype tokens; parameters and wire encoding belong to the adapter.
-        if (preg_match('~\A[A-Za-z0-9!#$&^_.+\x2d]+/[A-Za-z0-9!#$&^_.+\x2d]+\z~D', $mediaType) !== 1) {
+        if (preg_match('~\A[A-Za-z0-9][A-Za-z0-9!#[A-Za-z0-9!#$&^_.+\x2d]+/[A-Za-z0-9!#$&^_.+\x2d]+^_.+\x2d]{0,126}/[A-Za-z0-9][A-Za-z0-9!#[A-Za-z0-9!#$&^_.+\x2d]+/[A-Za-z0-9!#$&^_.+\x2d]+^_.+\x2d]{0,126}\z~D', $mediaType) !== 1) {
             throw new InvalidMessageException('Expected a concrete, bare MIME media type.');
         }
         $this->mediaType = strtolower($mediaType);
@@ -59,15 +59,43 @@ final readonly class Attachment
             throw new InvalidMessageException('Invalid attachment byte limit.');
         }
         if (!is_resource($stream) || get_resource_type($stream) !== 'stream'
-            || (stream_get_meta_data($stream)['blocked'] ?? true) === false
+            || !self::isBlocking(stream_get_meta_data($stream))
         ) {
             throw new AttachmentReadException('Expected a readable blocking stream.');
         }
-        $content = @stream_get_contents($stream, $maxBytes + 1);
-        if ($content === false || strlen($content) > $maxBytes || !feof($stream)) {
-            throw new AttachmentReadException('Attachment read failed, was incomplete or exceeded the byte limit.');
+        $content = '';
+        $remaining = $maxBytes;
+        while (!feof($stream)) {
+            // A bounded chunk avoids allocation proportional to the declared maximum.
+            // At the limit, read one sentinel byte to distinguish exact length from overflow.
+            $chunk = @fread($stream, $remaining === 0 ? 1 : min(8192, $remaining));
+            if ($chunk === false || self::timedOut(stream_get_meta_data($stream))
+                || ($chunk === '' && !feof($stream))
+            ) {
+                throw new AttachmentReadException('Attachment read failed or was incomplete.');
+            }
+            $length = strlen($chunk);
+            if ($length > $remaining) {
+                throw new AttachmentReadException('Attachment exceeded the byte limit.');
+            }
+            $content .= $chunk;
+            $remaining -= $length;
         }
         return new self($filename, $content, $mediaType, $contentId);
+    }
+
+    /** PHP local-file and memory streams need not expose the blocked key.
+     * @param array<string, mixed> $metadata
+     */
+    private static function isBlocking(array $metadata): bool
+    {
+        return ($metadata['blocked'] ?? true) === true;
+    }
+
+    /** @param array<string, mixed> $metadata */
+    private static function timedOut(array $metadata): bool
+    {
+        return ($metadata['timed_out'] ?? false) === true;
     }
 
     /**

@@ -48,7 +48,7 @@ final readonly class Address implements \Stringable
                 INTL_IDNA_VARIANT_UTS46,
                 $info,
             );
-            if ($ascii === false || ($info['errors'] ?? 0) !== 0) {
+            if ($ascii === false || !is_array($info) || ($info['errors'] ?? null) !== 0) {
                 throw new InvalidMessageException('Invalid internationalized domain.');
             }
             $domain = $ascii;

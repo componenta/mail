@@ -19,22 +19,13 @@ final readonly class SendResult
         array $recipients,
         public ?string $transportId = null,
     ) {
-        if (!array_is_list($recipients)) {
-            throw new InvalidMessageException('Expected a list of recipient results.');
-        }
         if ($transportId !== null) {
             Field::singleLine($transportId, 'Transport identifier');
             if ($transportId === '') {
                 throw new InvalidMessageException('Transport identifier cannot be empty.');
             }
         }
-        $byAddress = [];
-        foreach ($recipients as $result) {
-            if (!$result instanceof RecipientResult || isset($byAddress[$result->recipient->email])) {
-                throw new InvalidMessageException('Invalid or duplicate recipient outcome.');
-            }
-            $byAddress[$result->recipient->email] = $result->status;
-        }
+        $byAddress = self::mapOutcomes($recipients);
 
         if (count($byAddress) !== count($envelope->recipients)) {
             throw new InvalidMessageException('Every envelope recipient needs exactly one outcome.');
@@ -46,10 +37,26 @@ final readonly class SendResult
             }
             $ordered[] = new RecipientResult($address, $byAddress[$address->email]);
         }
-        if ($ordered === []) {
-            throw new \LogicException('Unreachable empty outcome list.');
-        }
         $this->recipients = $ordered;
+    }
+
+    /**
+     * @param array<array-key, mixed> $recipients
+     * @return array<string, RecipientStatus>
+     */
+    private static function mapOutcomes(array $recipients): array
+    {
+        if (!array_is_list($recipients)) {
+            throw new InvalidMessageException('Expected a list of recipient results.');
+        }
+        $byAddress = [];
+        foreach ($recipients as $result) {
+            if (!$result instanceof RecipientResult || isset($byAddress[$result->recipient->email])) {
+                throw new InvalidMessageException('Invalid or duplicate recipient outcome.');
+            }
+            $byAddress[$result->recipient->email] = $result->status;
+        }
+        return $byAddress;
     }
 
     public static function uniform(Envelope $envelope, RecipientStatus $status, ?string $transportId = null): self

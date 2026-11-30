@@ -54,6 +54,15 @@ final readonly class Message
         // Also rejects duplicate mailboxes across To/Cc/Bcc, avoiding ambiguous visibility.
         $this->defaultEnvelope = new Envelope($sender ?? $from, $recipients);
 
+        $this->attachments = self::validateAttachments($attachments, $body);
+    }
+
+    /**
+     * @param array<array-key, mixed> $attachments
+     * @return list<Attachment>
+     */
+    private static function validateAttachments(array $attachments, Body $body): array
+    {
         if (!array_is_list($attachments)) {
             throw new InvalidMessageException('Expected an attachment list.');
         }
@@ -71,7 +80,7 @@ final readonly class Message
             }
             $parts[] = $attachment;
         }
-        $this->attachments = $parts;
+        return $parts;
     }
 
     public function envelope(): Envelope

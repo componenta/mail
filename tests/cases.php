@@ -65,7 +65,7 @@ function cases(): array
             foreach (['', '.', '..', '../a', 'dir\\a', "a\r\n"] as $filename) {
                 throws(InvalidMessageException::class, static fn() => new Attachment($filename, ''));
             }
-            foreach (['text/*', 'text/plain; charset=utf-8', "text/plain\n", '', 'plain'] as $type) {
+            foreach (['text/*', 'text/-plain', '-text/plain', 'text/' . str_repeat('a', 128), 'text/plain; charset=utf-8', "text/plain\n", '', 'plain'] as $type) {
                 throws(InvalidMessageException::class, static fn() => new Attachment('file', '', $type));
             }
             $inline = new Attachment('image.png', 'bytes', 'image/png', 'image@example.org');
@@ -87,12 +87,37 @@ function cases(): array
                 throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'data', 3));
                 same(4, ftell($stream));
                 same(true, is_resource($stream));
+                rewind($stream);
+                same('prefixDATA', Attachment::fromStream($stream, 'small', 100_000_000)->content);
                 fseek($stream, 0, SEEK_END);
                 same('', Attachment::fromStream($stream, 'empty', 0)->content);
                 throws(InvalidMessageException::class, static fn() => Attachment::fromStream($stream, 'data', -1));
                 throws(InvalidMessageException::class, static fn() => Attachment::fromStream($stream, 'data', PHP_INT_MAX));
             } finally { fclose($stream); }
             throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'data', 1));
+        },
+        'stream limits apply across multiple chunks and reject nonblocking input' => static function (): void {
+            $stream = fopen('php://temp', 'w+b');
+            if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+            $bytes = str_repeat("\x00\xffAB", 6000);
+            try {
+                fwrite($stream, $bytes);
+                rewind($stream);
+                same($bytes, Attachment::fromStream($stream, 'large', strlen($bytes))->content);
+                rewind($stream);
+                throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'large', strlen($bytes) - 1));
+                same(strlen($bytes), ftell($stream));
+            } finally { fclose($stream); }
+            if (function_exists('stream_socket_pair')) {
+                $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                if ($pair === false) { throw new \RuntimeException('Cannot create socket fixture'); }
+                [$a, $b] = $pair;
+                try {
+                    stream_set_blocking($a, false);
+                    throws(AttachmentReadException::class, static fn() => Attachment::fromStream($a, 'socket', 1));
+                    same(true, is_resource($a));
+                } finally { fclose($a); fclose($b); }
+            }
         },
         'file snapshot is bounded independent of later changes and rejects wrappers' => static function (): void {
             $path = tempnam(sys_get_temp_dir(), 'mail-test-');
@@ -159,11 +184,20 @@ function cases(): array
             $a = $to('a'); $b = $to('b'); $c = $to('c');
             $builder = new MessageBuilder($from(), 's', Body::plain('b'));
             $first = $builder->addTo($a, $b)->build();
-            $second = $builder->addCc($c)->addAttachment(new Attachment('a', 'b'))->build();
+            $d = $to('d'); $e = $to('e');
+            $headers = new Headers(['X-Test' => 'yes']);
+            $second = $builder->addCc($c)->addBcc($d)->addReplyTo($e)->sender($e)
+                ->headers($headers)->addAttachment(new Attachment('a', 'b'))->build();
             same([$a, $b], $first->to);
             same([], $first->cc);
             same([], $first->attachments);
             same([$c], $second->cc);
+            same([$d], $second->bcc);
+            same([$e], $second->replyTo);
+            same($e, $second->sender);
+            same($headers, $second->headers);
+            same([], $first->bcc);
+            same(null, $first->sender);
             same(1, count($second->attachments));
             $ref = $a;
             $array = [&$ref];
