@@ -48,3 +48,5 @@ Standards: RFC 5321/5322, RFC 2045–2049, RFC 2183, RFC 2392, RFC 6531/6532. Th
 ### Quality measurements
 
 Run `composer mutate` with Xdebug coverage enabled, and `composer bench` without Xdebug. Mutation runs include all source classes rather than only covered lines; uncovered mutations are reported. Benchmarks report the median elapsed microseconds per operation over five samples and the largest incremental PHP-managed peak allocation, not RSS or a performance guarantee. The benchmark excludes transport and uses fixed in-memory inputs.
+
+The mutation workflow enforces a minimum Pest score of 90% across the complete source set (`--everything`), including uncovered mutations. The threshold is not obtained by suppressing individual mutators. Inspect the raw tested, escaped, uncovered and timed-out counts as well as the reported score.
