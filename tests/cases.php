@@ -46,6 +46,24 @@ function cases(): array
                 throws(InvalidMessageException::class, static fn() => new Address('user@bücher.example'));
             }
         },
+        'mailbox octet limits and IDNA policy are enforced at boundaries' => static function (): void {
+            same('', (new Address('a@example.org'))->name);
+            $domain = implode('.', [str_repeat('a', 63), str_repeat('b', 63), str_repeat('c', 63), str_repeat('d', 60)]);
+            same(252, strlen($domain));
+            same('a@' . $domain, (new Address('a@' . $domain))->email);
+            throws(InvalidMessageException::class, static fn() => new Address('aa@' . $domain));
+            throws(InvalidMessageException::class, static fn() => new Address('a@' . $domain . 'd'));
+            throws(InvalidMessageException::class, static fn() => new Address('a@' . $domain . 'dd'));
+            same(str_repeat('x', 64) . '@example.org', (new Address(str_repeat('x', 64) . '@example.org'))->email);
+            if (function_exists('idn_to_ascii')) {
+                // Nontransitional processing must not silently map sharp-s to ss.
+                same('a@xn--fa-hia.de', (new Address('a@faß.de'))->email);
+                // Bidi and CONTEXTJ restrictions apply to DNS labels.
+                foreach (["a@a\u{200d}b.example", "a@a\u{200c}b.example", 'a@abcא.example', 'a@bü_cher.example'] as $email) {
+                    throws(InvalidMessageException::class, static fn() => new Address($email));
+                }
+            }
+        },
         'body representations are explicit and preserve empty and multiline content' => static function (): void {
             same('', Body::plain('')->text);
             same(null, Body::plain('<b>plain</b>')->html);
@@ -72,6 +90,7 @@ function cases(): array
             same(true, $inline->isInline());
             throws(InvalidMessageException::class, static fn() => new Attachment('file', '', contentId: '<a@example.org>'));
             throws(InvalidMessageException::class, static fn() => new Attachment('file', '', contentId: 'é@example.org'));
+            throws(InvalidMessageException::class, static fn() => new Attachment('file', '', contentId: 'id@bücher.example'));
         },
         'stream snapshot uses current position and retains caller ownership' => static function (): void {
             $stream = fopen('php://temp', 'w+b');
@@ -114,8 +133,13 @@ function cases(): array
                 [$a, $b] = $pair;
                 try {
                     stream_set_blocking($a, false);
+                    fwrite($b, 'x');
+                    stream_socket_shutdown($b, STREAM_SHUT_WR);
+                    // A ready nonblocking stream is still outside the contract.
                     throws(AttachmentReadException::class, static fn() => Attachment::fromStream($a, 'socket', 1));
                     same(true, is_resource($a));
+                    stream_set_blocking($a, true);
+                    same('x', Attachment::fromStream($a, 'socket', 1)->content);
                 } finally { fclose($a); fclose($b); }
             }
         },
@@ -159,6 +183,31 @@ function cases(): array
                 } finally { fclose($stream); }
             } finally { stream_wrapper_unregister($scheme); }
         },
+        'blocking stream timeout and false read are not mistaken for successful EOF' => static function (): void {
+            if (function_exists('stream_socket_pair')) {
+                $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                if ($pair === false) { throw new \RuntimeException('Cannot create socket fixture'); }
+                [$a, $b] = $pair;
+                try {
+                    stream_set_timeout($a, 0, 100000);
+                    fwrite($b, 'prefix');
+                    throws(AttachmentReadException::class, static fn() => Attachment::fromStream($a, 'socket', 64));
+                    same(true, is_resource($a));
+                    same(true, stream_get_meta_data($a)['timed_out']);
+                } finally { fclose($a); fclose($b); }
+            }
+            foreach (['componentamailfalse' => FalseAttachmentStream::class, 'componentamailstall' => StalledAttachmentStream::class] as $scheme => $wrapper) {
+                if (!stream_wrapper_register($scheme, $wrapper)) { throw new \RuntimeException('Cannot register fixture'); }
+                try {
+                    $stream = fopen($scheme . '://fixture', 'rb');
+                    if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+                    try {
+                        throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'file', 32));
+                        same(true, is_resource($stream));
+                    } finally { fclose($stream); }
+                } finally { stream_wrapper_unregister($scheme); }
+            }
+        },
         'file snapshot is bounded independent of later changes and rejects wrappers' => static function (): void {
             $path = tempnam(sys_get_temp_dir(), 'mail-test-');
             if ($path === false) { throw new \RuntimeException('Cannot open fixture'); }
@@ -166,6 +215,12 @@ function cases(): array
                 file_put_contents($path, 'abc');
                 $a = Attachment::fromFile($path, 3, 'test.txt');
                 same('abc', $a->content);
+                same('test.txt', $a->filename);
+                same(basename($path), Attachment::fromFile($path, 3)->filename);
+                chmod($path, 0755);
+                same('abc', Attachment::fromFile($path, 3)->content);
+                throws(InvalidMessageException::class, static fn() => Attachment::fromFile($path, -1));
+                throws(InvalidMessageException::class, static fn() => Attachment::fromFile($path, 3, '../bad'));
                 file_put_contents($path, 'defg');
                 same('abc', $a->content);
                 throws(AttachmentReadException::class, static fn() => Attachment::fromFile($path, 3));
@@ -173,6 +228,11 @@ function cases(): array
                 throws(AttachmentReadException::class, static fn() => Attachment::fromFile(dirname($path), 100));
             } finally { unlink($path); }
             throws(AttachmentReadException::class, static fn() => Attachment::fromFile($path, 100));
+            // The invalid limit and metadata must take precedence over I/O.
+            throws(InvalidMessageException::class, static fn() => Attachment::fromFile($path, -1));
+            throws(InvalidMessageException::class, static fn() => Attachment::fromFile($path, 100, '../bad'));
+            throws(AttachmentReadException::class, static fn() => Attachment::fromFile('', 1));
+            throws(AttachmentReadException::class, static fn() => Attachment::fromFile("bad\0path", 1));
         },
         'headers are case-insensitive and do not accept duplicates or reserved fields' => static function (): void {
             $headers = new Headers(['X-Trace' => 'a', 'List-Unsubscribe' => '<mailto:out@example.net>']);
@@ -185,6 +245,21 @@ function cases(): array
             throws(InvalidMessageException::class, static fn() => new Headers(['X-A' => 'a', 'x-a' => 'b']));
             throws(InvalidMessageException::class, static fn() => new Headers(['X-A' => "a\r\nBcc: x"]));
             throws(InvalidMessageException::class, static fn() => new Headers(['X-A' => "a\0"]));
+        },
+        'all permitted supplemental header fields and actual array types are validated' => static function (): void {
+            $fields = [
+                'In-Reply-To' => '<a@example.org>', 'References' => '<b@example.org>',
+                'Auto-Submitted' => 'auto-generated', 'Precedence' => 'bulk',
+                'Feedback-ID' => 'campaign:sender', 'Comments' => 'Information', 'Keywords' => 'a,b',
+            ];
+            $headers = new Headers($fields);
+            foreach ($fields as $name => $value) {
+                same($value, $headers->get($name));
+            }
+            same('', (new Headers(['X-Empty' => '']))->get('x-empty'));
+            foreach ([[1 => 'bad'], ['X-Numeric' => 123], ['X-Null' => null], ['X-Object' => new \stdClass()]] as $invalid) {
+                throws(InvalidMessageException::class, static fn() => new Headers($invalid));
+            }
         },
         'all recipient roles and attachments survive message construction' => static function () use ($from, $to): void {
             $a = $to('a'); $b = $to('b'); $c = $to('c'); $d = $to('d'); $e = $to('e');
@@ -265,6 +340,15 @@ function cases(): array
             same(true, $m->requiresSmtpUtf8(new Envelope(null, [$visible])));
             $m = new Message($from(), 's', Body::plain('b'), [$visible]);
             same(true, $m->requiresSmtpUtf8(new Envelope($blind, [$visible])));
+            $e = new Envelope(null, [$visible]);
+            foreach ([
+                new Message($blind, 's', Body::plain('b'), [$visible]),
+                new Message($from(), 's', Body::plain('b'), [$visible], sender: $blind),
+                new Message($from(), 's', Body::plain('b'), [$blind]),
+                new Message($from(), 's', Body::plain('b'), [$visible], cc: [$blind]),
+            ] as $m) {
+                same(true, $m->requiresSmtpUtf8($e));
+            }
         },
         'outcomes cover every envelope recipient exactly once in envelope order' => static function () use ($to): void {
             $a = $to('a'); $b = $to('b'); $c = $to('c'); $d = $to('d');
@@ -287,6 +371,14 @@ function cases(): array
             throws(InvalidMessageException::class, static fn() => new SendResult($one, [new RecipientResult($b, RecipientStatus::Accepted)]));
             throws(InvalidMessageException::class, static fn() => new SendResult($one, [new RecipientResult($a, RecipientStatus::Accepted), new RecipientResult($a, RecipientStatus::Unknown)]));
             throws(InvalidMessageException::class, static fn() => SendResult::uniform($e, RecipientStatus::Accepted, "x\n"));
+            throws(InvalidMessageException::class, static fn() => SendResult::uniform($e, RecipientStatus::Accepted, ''));
+            throws(InvalidMessageException::class, static fn() => new SendResult($one, ['bad']));
+            throws(InvalidMessageException::class, static fn() => new SendResult($one, ['a' => new RecipientResult($a, RecipientStatus::Accepted)]));
+            $alias = new Address($a->email, 'Alias');
+            $r = new SendResult($one, [new RecipientResult($alias, RecipientStatus::Accepted)]);
+            same($a, $r->recipients[0]->recipient);
+            same([], $r->recipientsWithStatus(RecipientStatus::Unknown));
+            same(null, $r->transportId);
         },
         'recording transport honors effective envelope and has no message carryover' => static function () use ($message, $to): void {
             $m = $message();
@@ -364,5 +456,40 @@ final class ThrowingAttachmentStream
 
     public function stream_close(): void
     {
+    }
+}
+
+
+/** A stream can fail with a false return value or stall before EOF. */
+class FalseAttachmentStream
+{
+    /** @var resource */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened_path): bool
+    {
+        return true;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+
+    public function stream_read(int $count): string|false
+    {
+        return false;
+    }
+
+    public function stream_close(): void
+    {
+    }
+}
+
+final class StalledAttachmentStream extends FalseAttachmentStream
+{
+    public function stream_read(int $count): string
+    {
+        return '';
     }
 }
