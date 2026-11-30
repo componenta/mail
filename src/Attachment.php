@@ -68,7 +68,7 @@ final readonly class Attachment
         while (!feof($stream)) {
             // A bounded chunk avoids allocation proportional to the declared maximum.
             // At the limit, read one sentinel byte to distinguish exact length from overflow.
-            $chunk = @fread($stream, $remaining === 0 ? 1 : min(8192, $remaining));
+            $chunk = @fread($stream, max(1, min(8192, $remaining)));
             if ($chunk === false || self::timedOut(stream_get_meta_data($stream))
                 || ($chunk === '' && !feof($stream))
             ) {
