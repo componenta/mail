@@ -67,6 +67,12 @@ final readonly class Attachment
             throw new AttachmentReadException('Expected a readable blocking stream.');
         }
 
+        // @ does not prevent an application error handler from receiving
+        // the warning, and a stream may report both a warning and EOF.
+        // Treat I/O warnings as failed reads rather than complete snapshots.
+        set_error_handler(static function (): never {
+            throw new AttachmentReadException('Attachment stream read failed.');
+        }, E_WARNING | E_USER_WARNING);
         try {
             $metadata = stream_get_meta_data($stream);
             if (!self::isBlocking($metadata) || !self::isReadable($metadata)) {
@@ -77,7 +83,7 @@ final readonly class Attachment
             while (!feof($stream)) {
                 // A bounded chunk avoids allocation proportional to the declared maximum.
                 // At the limit, read one sentinel byte to distinguish exact length from overflow.
-                $chunk = @fread($stream, max(1, min(8192, $remaining)));
+                $chunk = fread($stream, max(1, min(8192, $remaining)));
                 if ($chunk === false || self::timedOut(stream_get_meta_data($stream))
                     || ($chunk === '' && !feof($stream))
                 ) {
@@ -93,9 +99,10 @@ final readonly class Attachment
         } catch (AttachmentReadException $e) {
             throw $e;
         } catch (\Throwable) {
-            // Custom wrappers and application error handlers can throw; do not
-            // leak their messages (which may contain paths or attachment data).
+            // Custom wrappers can throw; do not leak their diagnostic text.
             throw new AttachmentReadException('Attachment stream read failed.');
+        } finally {
+            restore_error_handler();
         }
         return new self($filename, $content, $mediaType, $contentId);
     }
@@ -148,11 +155,14 @@ final readonly class Attachment
         $filename ??= basename($path);
         self::validateMetadata($filename, $mediaType, $contentId);
 
+        set_error_handler(static function (): never {
+            throw new AttachmentReadException('Attachment file read failed.');
+        }, E_WARNING | E_USER_WARNING);
         try {
             if (!is_file($path)) {
                 throw new AttachmentReadException('Expected a trusted local regular file.');
             }
-            $stream = @fopen($path, 'rb');
+            $stream = fopen($path, 'rb');
             if ($stream === false) {
                 throw new AttachmentReadException('Unable to open attachment.');
             }
@@ -163,7 +173,7 @@ final readonly class Attachment
                 }
                 return self::fromStream($stream, $filename, $maxBytes, $mediaType, $contentId);
             } finally {
-                if (!@fclose($stream)) {
+                if (!fclose($stream)) {
                     throw new AttachmentReadException('Unable to close attachment file.');
                 }
             }
@@ -171,6 +181,8 @@ final readonly class Attachment
             throw $e;
         } catch (\Throwable) {
             throw new AttachmentReadException('Attachment file read failed.');
+        } finally {
+            restore_error_handler();
         }
     }
 }

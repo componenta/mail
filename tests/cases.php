@@ -183,6 +183,56 @@ function cases(): array
                 } finally { fclose($stream); }
             } finally { stream_wrapper_unregister($scheme); }
         },
+        'stream warnings are failed reads even at EOF and never reach the application handler' => static function (): void {
+            $scheme = 'componentamailwarning';
+            if (!stream_wrapper_register($scheme, WarningAttachmentStream::class)) {
+                throw new \RuntimeException('Cannot register warning fixture');
+            }
+            $warnings = [];
+            $handler = static function (int $severity, string $message) use (&$warnings): bool {
+                $warnings[] = $message;
+                return true;
+            };
+            set_error_handler($handler, E_WARNING | E_USER_WARNING);
+            try {
+                foreach (['empty', 'partial'] as $mode) {
+                    $stream = fopen($scheme . '://' . $mode, 'rb');
+                    if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+                    try {
+                        try {
+                            Attachment::fromStream($stream, 'data.bin', 16);
+                            throw new \RuntimeException('An incomplete attachment was accepted');
+                        } catch (AttachmentReadException $e) {
+                            same('Attachment stream read failed.', $e->getMessage());
+                            same(null, $e->getPrevious());
+                        }
+                        same(true, is_resource($stream));
+                        same([], $warnings);
+                        $current = set_error_handler(static fn (): bool => true);
+                        restore_error_handler();
+                        same($handler, $current);
+                    } finally {
+                        fclose($stream);
+                    }
+                }
+                $path = tempnam(sys_get_temp_dir(), 'mail-warning-');
+                if ($path === false) { throw new \RuntimeException('Cannot create fixture'); }
+                try {
+                    file_put_contents($path, 'complete');
+                    same('complete', Attachment::fromFile($path, 8)->content);
+                    throws(AttachmentReadException::class, static fn() => Attachment::fromFile($path, 7));
+                    $current = set_error_handler(static fn (): bool => true);
+                    restore_error_handler();
+                    same($handler, $current);
+                    same([], $warnings);
+                } finally {
+                    unlink($path);
+                }
+            } finally {
+                restore_error_handler();
+                stream_wrapper_unregister($scheme);
+            }
+        },
         'blocking stream timeout and false read are not mistaken for successful EOF' => static function (): void {
             if (function_exists('stream_socket_pair')) {
                 $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
@@ -491,5 +541,38 @@ final class StalledAttachmentStream extends FalseAttachmentStream
     public function stream_read(int $count): string
     {
         return '';
+    }
+}
+
+
+/** PHP can return a string and EOF after a custom wrapper reports an error. */
+final class WarningAttachmentStream
+{
+    /** @var resource */
+    public $context;
+
+    private bool $done = false;
+    private string $payload = '';
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened_path): bool
+    {
+        $this->payload = str_ends_with($path, 'partial') ? 'prefix' : '';
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        $this->done = true;
+        trigger_error('private attachment diagnostic', E_USER_WARNING);
+        return $this->payload;
+    }
+
+    public function stream_eof(): bool
+    {
+        return $this->done;
+    }
+
+    public function stream_close(): void
+    {
     }
 }
