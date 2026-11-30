@@ -24,7 +24,7 @@ final readonly class Attachment
             throw new InvalidMessageException('Attachment filename must be a non-empty basename.');
         }
         // Only concrete MIME type/subtype tokens; parameters and wire encoding belong to the adapter.
-        if (preg_match('~\A[A-Za-z0-9][A-Za-z0-9!#[A-Za-z0-9!#$&^_.+\x2d]+/[A-Za-z0-9!#$&^_.+\x2d]+^_.+\x2d]{0,126}/[A-Za-z0-9][A-Za-z0-9!#[A-Za-z0-9!#$&^_.+\x2d]+/[A-Za-z0-9!#$&^_.+\x2d]+^_.+\x2d]{0,126}\z~D', $mediaType) !== 1) {
+        if (preg_match('~\A[A-Za-z0-9][A-Za-z0-9!#$&^_.+\x2d]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+\x2d]{0,126}\z~D', $mediaType) !== 1) {
             throw new InvalidMessageException('Expected a concrete, bare MIME media type.');
         }
         $this->mediaType = strtolower($mediaType);
