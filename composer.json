@@ -31,7 +31,9 @@
             "@test",
             "@verify",
             "@analyse"
-        ]
+        ],
+        "mutate": "@php vendor/bin/pest --mutate --everything --parallel --no-cache",
+        "bench": "@php benchmarks/run.php"
     },
     "config": {
         "allow-plugins": {
