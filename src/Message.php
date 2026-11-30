@@ -88,10 +88,16 @@ final readonly class Message
         return $this->defaultEnvelope;
     }
 
-    /** Whether any mailbox in the message requires SMTPUTF8; check the effective envelope too. */
-    public function requiresSmtpUtf8(): bool
+    /**
+     * Whether the visible message headers or effective transport envelope require SMTPUTF8.
+     * A blind recipient excluded by an explicit envelope does not appear on the wire.
+     */
+    public function requiresSmtpUtf8(?Envelope $envelope = null): bool
     {
-        foreach ([$this->from, $this->sender, ...$this->to, ...$this->cc, ...$this->bcc, ...$this->replyTo] as $address) {
+        if (($envelope ?? $this->defaultEnvelope)->requiresSmtpUtf8()) {
+            return true;
+        }
+        foreach ([$this->from, $this->sender, ...$this->to, ...$this->cc, ...$this->replyTo] as $address) {
             if ($address?->requiresSmtpUtf8 === true) {
                 return true;
             }

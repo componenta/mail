@@ -19,6 +19,12 @@ final readonly class Attachment
         string $mediaType = 'application/octet-stream',
         public ?string $contentId = null,
     ) {
+        $this->mediaType = self::validateMetadata($filename, $mediaType, $contentId);
+    }
+
+    /** Validate metadata independently of reading any attachment bytes. */
+    private static function validateMetadata(string $filename, string $mediaType, ?string $contentId): string
+    {
         Field::singleLine($filename, 'Attachment filename');
         if ($filename === '' || $filename === '.' || $filename === '..' || strpbrk($filename, "/\\") !== false) {
             throw new InvalidMessageException('Attachment filename must be a non-empty basename.');
@@ -27,13 +33,13 @@ final readonly class Attachment
         if (preg_match('~\A[A-Za-z0-9][A-Za-z0-9!#$&^_.+\x2d]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+\x2d]{0,126}\z~D', $mediaType) !== 1) {
             throw new InvalidMessageException('Expected a concrete, bare MIME media type.');
         }
-        $this->mediaType = strtolower($mediaType);
         if ($contentId !== null) {
             $id = new Address($contentId);
             if ($id->requiresSmtpUtf8 || preg_match('/[^\x00-\x7f]/', $contentId) === 1) {
                 throw new InvalidMessageException('Content-ID must be a bare ASCII identifier.');
             }
         }
+        return strtolower($mediaType);
     }
 
     public function isInline(): bool
@@ -55,33 +61,57 @@ final readonly class Attachment
         string $mediaType = 'application/octet-stream',
         ?string $contentId = null,
     ): self {
+        self::validateLimit($maxBytes);
+        self::validateMetadata($filename, $mediaType, $contentId);
+        if (!is_resource($stream) || get_resource_type($stream) !== 'stream') {
+            throw new AttachmentReadException('Expected a readable blocking stream.');
+        }
+
+        try {
+            $metadata = stream_get_meta_data($stream);
+            if (!self::isBlocking($metadata) || !self::isReadable($metadata)) {
+                throw new AttachmentReadException('Expected a readable blocking stream.');
+            }
+            $content = '';
+            $remaining = $maxBytes;
+            while (!feof($stream)) {
+                // A bounded chunk avoids allocation proportional to the declared maximum.
+                // At the limit, read one sentinel byte to distinguish exact length from overflow.
+                $chunk = @fread($stream, max(1, min(8192, $remaining)));
+                if ($chunk === false || self::timedOut(stream_get_meta_data($stream))
+                    || ($chunk === '' && !feof($stream))
+                ) {
+                    throw new AttachmentReadException('Attachment read failed or was incomplete.');
+                }
+                $length = strlen($chunk);
+                if ($length > $remaining) {
+                    throw new AttachmentReadException('Attachment exceeded the byte limit.');
+                }
+                $content .= $chunk;
+                $remaining -= $length;
+            }
+        } catch (AttachmentReadException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            // Custom wrappers and application error handlers can throw; do not
+            // leak their messages (which may contain paths or attachment data).
+            throw new AttachmentReadException('Attachment stream read failed.');
+        }
+        return new self($filename, $content, $mediaType, $contentId);
+    }
+
+    private static function validateLimit(int $maxBytes): void
+    {
         if ($maxBytes < 0 || $maxBytes === PHP_INT_MAX) {
             throw new InvalidMessageException('Invalid attachment byte limit.');
         }
-        if (!is_resource($stream) || get_resource_type($stream) !== 'stream'
-            || !self::isBlocking(stream_get_meta_data($stream))
-        ) {
-            throw new AttachmentReadException('Expected a readable blocking stream.');
-        }
-        $content = '';
-        $remaining = $maxBytes;
-        while (!feof($stream)) {
-            // A bounded chunk avoids allocation proportional to the declared maximum.
-            // At the limit, read one sentinel byte to distinguish exact length from overflow.
-            $chunk = @fread($stream, max(1, min(8192, $remaining)));
-            if ($chunk === false || self::timedOut(stream_get_meta_data($stream))
-                || ($chunk === '' && !feof($stream))
-            ) {
-                throw new AttachmentReadException('Attachment read failed or was incomplete.');
-            }
-            $length = strlen($chunk);
-            if ($length > $remaining) {
-                throw new AttachmentReadException('Attachment exceeded the byte limit.');
-            }
-            $content .= $chunk;
-            $remaining -= $length;
-        }
-        return new self($filename, $content, $mediaType, $contentId);
+    }
+
+    /** @param array<string, mixed> $metadata */
+    private static function isReadable(array $metadata): bool
+    {
+        $mode = $metadata['mode'] ?? null;
+        return is_string($mode) && (str_starts_with($mode, 'r') || str_contains($mode, '+'));
     }
 
     /** PHP local-file and memory streams need not expose the blocked key.
@@ -111,21 +141,36 @@ final readonly class Attachment
         string $mediaType = 'application/octet-stream',
         ?string $contentId = null,
     ): self {
-        if ($path === '' || str_contains($path, "\0") || str_contains($path, '://') || !is_file($path)) {
+        self::validateLimit($maxBytes);
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '://')) {
             throw new AttachmentReadException('Expected a trusted local regular file.');
         }
-        $stream = @fopen($path, 'rb');
-        if ($stream === false) {
-            throw new AttachmentReadException('Unable to open attachment.');
-        }
+        $filename ??= basename($path);
+        self::validateMetadata($filename, $mediaType, $contentId);
+
         try {
-            $stat = fstat($stream);
-            if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
-                throw new AttachmentReadException('Attachment is not a regular file.');
+            if (!is_file($path)) {
+                throw new AttachmentReadException('Expected a trusted local regular file.');
             }
-            return self::fromStream($stream, $filename ?? basename($path), $maxBytes, $mediaType, $contentId);
-        } finally {
-            fclose($stream);
+            $stream = @fopen($path, 'rb');
+            if ($stream === false) {
+                throw new AttachmentReadException('Unable to open attachment.');
+            }
+            try {
+                $stat = fstat($stream);
+                if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
+                    throw new AttachmentReadException('Attachment is not a regular file.');
+                }
+                return self::fromStream($stream, $filename, $maxBytes, $mediaType, $contentId);
+            } finally {
+                if (!@fclose($stream)) {
+                    throw new AttachmentReadException('Unable to close attachment file.');
+                }
+            }
+        } catch (AttachmentReadException|InvalidMessageException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            throw new AttachmentReadException('Attachment file read failed.');
         }
     }
 }

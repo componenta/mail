@@ -119,6 +119,46 @@ function cases(): array
                 } finally { fclose($a); fclose($b); }
             }
         },
+        'invalid attachment metadata is rejected before consuming a stream' => static function (): void {
+            $stream = fopen('php://temp', 'w+b');
+            if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+            try {
+                fwrite($stream, 'payload');
+                rewind($stream);
+                throws(InvalidMessageException::class, static fn() => Attachment::fromStream($stream, '../bad', 7));
+                same(0, ftell($stream));
+                throws(InvalidMessageException::class, static fn() => Attachment::fromStream($stream, 'file', 7, 'text/*'));
+                same(0, ftell($stream));
+                throws(InvalidMessageException::class, static fn() => Attachment::fromStream($stream, 'file', 7, contentId: '<bad>'));
+                same(0, ftell($stream));
+                same('payload', Attachment::fromStream($stream, 'file', 7)->content);
+            } finally { fclose($stream); }
+        },
+        'write-only streams and throwing stream wrappers are rejected without leaking exceptions' => static function (): void {
+            $path = tempnam(sys_get_temp_dir(), 'mail-write-');
+            if ($path === false) { throw new \RuntimeException('Cannot create fixture'); }
+            try {
+                $stream = fopen($path, 'wb');
+                if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+                try {
+                    throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'file', 0));
+                    same(true, is_resource($stream));
+                } finally { fclose($stream); }
+            } finally { unlink($path); }
+
+            $scheme = 'componentamailtest';
+            if (!stream_wrapper_register($scheme, ThrowingAttachmentStream::class)) {
+                throw new \RuntimeException('Cannot register fixture');
+            }
+            try {
+                $stream = fopen($scheme . '://fixture', 'rb');
+                if ($stream === false) { throw new \RuntimeException('Cannot open fixture'); }
+                try {
+                    throws(AttachmentReadException::class, static fn() => Attachment::fromStream($stream, 'file', 1));
+                    same(true, is_resource($stream));
+                } finally { fclose($stream); }
+            } finally { stream_wrapper_unregister($scheme); }
+        },
         'file snapshot is bounded independent of later changes and rejects wrappers' => static function (): void {
             $path = tempnam(sys_get_temp_dir(), 'mail-test-');
             if ($path === false) { throw new \RuntimeException('Cannot open fixture'); }
@@ -214,6 +254,18 @@ function cases(): array
             throws(InvalidMessageException::class, static fn() => new Envelope(null, []));
             throws(InvalidMessageException::class, static fn() => new Envelope(null, [$to(), $to()]));
         },
+        'SMTPUTF8 requirements use visible headers and the effective envelope' => static function () use ($from, $to): void {
+            $blind = new Address('é@example.org');
+            $visible = $to();
+            $m = new Message($from(), 's', Body::plain('b'), [$visible], bcc: [$blind]);
+            same(true, $m->requiresSmtpUtf8());
+            same(false, $m->requiresSmtpUtf8(new Envelope(null, [$visible])));
+            same(true, $m->requiresSmtpUtf8(new Envelope(null, [$blind])));
+            $m = new Message($from(), 's', Body::plain('b'), [$visible], replyTo: [$blind]);
+            same(true, $m->requiresSmtpUtf8(new Envelope(null, [$visible])));
+            $m = new Message($from(), 's', Body::plain('b'), [$visible]);
+            same(true, $m->requiresSmtpUtf8(new Envelope($blind, [$visible])));
+        },
         'outcomes cover every envelope recipient exactly once in envelope order' => static function () use ($to): void {
             $a = $to('a'); $b = $to('b'); $c = $to('c'); $d = $to('d');
             $e = new Envelope(null, [$a, $b, $c, $d]);
@@ -286,4 +338,31 @@ function throws(string $type, \Closure $call): void
         throw new \RuntimeException('Expected ' . $type . ', got ' . $e::class, 0, $e);
     }
     throw new \RuntimeException('Expected ' . $type . ', but nothing was thrown.');
+}
+
+
+/** User stream wrapper that deliberately throws instead of returning false. */
+final class ThrowingAttachmentStream
+{
+    /** @var resource */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened_path): bool
+    {
+        return true;
+    }
+
+    public function stream_eof(): bool
+    {
+        return false;
+    }
+
+    public function stream_read(int $count): string
+    {
+        throw new \RuntimeException('private stream diagnostic');
+    }
+
+    public function stream_close(): void
+    {
+    }
 }
