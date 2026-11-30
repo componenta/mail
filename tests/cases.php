@@ -227,6 +227,10 @@ function cases(): array
 
 function same(mixed $expected, mixed $actual): void
 {
+    if (class_exists(\PHPUnit\Framework\Assert::class)) {
+        \PHPUnit\Framework\Assert::assertSame($expected, $actual);
+        return;
+    }
     if ($expected !== $actual) {
         throw new \RuntimeException('Expected strict equality; expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
     }
@@ -238,6 +242,10 @@ function throws(string $type, \Closure $call): void
     try {
         $call();
     } catch (\Throwable $e) {
+        if (class_exists(\PHPUnit\Framework\Assert::class)) {
+            \PHPUnit\Framework\Assert::assertInstanceOf($type, $e);
+            return;
+        }
         if ($e instanceof $type) {
             return;
         }
