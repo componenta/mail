@@ -128,7 +128,8 @@ function cases(): array
                 same(strlen($bytes), ftell($stream));
             } finally { fclose($stream); }
             if (function_exists('stream_socket_pair')) {
-                $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                $family = PHP_OS_FAMILY === 'Windows' ? STREAM_PF_INET : STREAM_PF_UNIX;
+                $pair = stream_socket_pair($family, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
                 if ($pair === false) { throw new \RuntimeException('Cannot create socket fixture'); }
                 [$a, $b] = $pair;
                 try {
@@ -235,7 +236,8 @@ function cases(): array
         },
         'blocking stream timeout and false read are not mistaken for successful EOF' => static function (): void {
             if (function_exists('stream_socket_pair')) {
-                $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                $family = PHP_OS_FAMILY === 'Windows' ? STREAM_PF_INET : STREAM_PF_UNIX;
+                $pair = stream_socket_pair($family, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
                 if ($pair === false) { throw new \RuntimeException('Cannot create socket fixture'); }
                 [$a, $b] = $pair;
                 try {
