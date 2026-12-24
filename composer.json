@@ -10,7 +10,7 @@
         "ext-intl": "Required for conversion of Unicode domain names to IDNA ASCII labels."
     },
     "require-dev": {
-        "pestphp/pest": "^4.0",
+        "pestphp/pest": "^4.0 || ^5.5",
         "phpstan/phpstan": "^2.1"
     },
     "autoload": {
@@ -40,5 +40,11 @@
             "pestphp/pest-plugin": true
         },
         "sort-packages": true
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "1.0.x-dev",
+            "dev-dev": "1.0.x-dev"
+        }
     }
 }
