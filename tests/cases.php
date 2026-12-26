@@ -411,12 +411,20 @@ function cases(): array
             ], 'provider-id');
             same($e, $r->envelope);
             same('provider-id', $r->transportId);
-            same($a, $r->recipients[0]->recipient);
+            same([
+                [$a, RecipientStatus::Accepted], [$b, RecipientStatus::TemporaryFailure],
+                [$c, RecipientStatus::PermanentFailure], [$d, RecipientStatus::Unknown],
+            ], array_map(static fn(RecipientResult $result): array => [$result->recipient, $result->status], $r->recipients));
             same(false, $r->allAccepted());
             same([$a], $r->recipientsWithStatus(RecipientStatus::Accepted));
             same([$b], $r->recipientsWithStatus(RecipientStatus::TemporaryFailure));
             same([$c], $r->recipientsWithStatus(RecipientStatus::PermanentFailure));
             same([$d], $r->recipientsWithStatus(RecipientStatus::Unknown));
+            $mixed = new SendResult($e, [
+                new RecipientResult($d, RecipientStatus::Accepted), new RecipientResult($b, RecipientStatus::TemporaryFailure),
+                new RecipientResult($a, RecipientStatus::Accepted), new RecipientResult($c, RecipientStatus::PermanentFailure),
+            ]);
+            same([$a, $d], $mixed->recipientsWithStatus(RecipientStatus::Accepted));
             same(true, SendResult::uniform($e, RecipientStatus::Accepted)->allAccepted());
             $one = new Envelope(null, [$a]);
             throws(InvalidMessageException::class, static fn() => new SendResult($one, []));
