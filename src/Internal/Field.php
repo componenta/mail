@@ -6,6 +6,8 @@ namespace Componenta\Mail\Internal;
 
 use Componenta\Mail\Exception\InvalidMessageException;
 
+use function preg_match;
+
 /** @internal */
 final class Field
 {

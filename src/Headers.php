@@ -7,6 +7,11 @@ namespace Componenta\Mail;
 use Componenta\Mail\Exception\InvalidMessageException;
 use Componenta\Mail\Internal\Field;
 
+use function in_array;
+use function preg_match;
+use function str_starts_with;
+use function strtolower;
+
 /** Supplemental single-value headers. Structured and transport-owned fields are not writable here. */
 final readonly class Headers
 {

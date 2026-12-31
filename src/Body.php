@@ -6,6 +6,9 @@ namespace Componenta\Mail;
 
 use Componenta\Mail\Exception\InvalidMessageException;
 
+use function preg_match;
+use function str_contains;
+
 /** Explicit UTF-8 representations. No content sniffing or implicit HTML conversion. */
 final readonly class Body
 {

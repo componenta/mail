@@ -8,6 +8,12 @@ use Componenta\Mail\Exception\AttachmentReadException;
 use Componenta\Mail\Exception\InvalidMessageException;
 use Componenta\Mail\Internal\Field;
 
+use function max;
+use function preg_match;
+use function str_contains;
+use function str_starts_with;
+use function strtolower;
+
 /** Immutable, in-memory bytes; never a deferred path or an open stream. */
 final readonly class Attachment
 {

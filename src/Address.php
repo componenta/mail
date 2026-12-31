@@ -7,6 +7,9 @@ namespace Componenta\Mail;
 use Componenta\Mail\Exception\InvalidMessageException;
 use Componenta\Mail\Internal\Field;
 
+use function preg_match;
+use function strtolower;
+
 /** A single mailbox, not a formatted address list or a header fragment. */
 final readonly class Address implements \Stringable
 {

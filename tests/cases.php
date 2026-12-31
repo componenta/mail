@@ -340,6 +340,13 @@ function cases(): array
             throws(InvalidMessageException::class, static fn() => new Message($from(), 's', Body::plain('b'), [$a], attachments: ['bad']));
             same(2, count((new Message($from(), 's', Body::plain('b'), [$a, $to('Recipient')]))->to));
         },
+        'message rejects non-list keys even when all entries have the expected type' => static function () use ($from, $to): void {
+            $recipient = $to();
+            $body = Body::plain('body');
+            $part = new Attachment('part.txt', 'data');
+            throws(InvalidMessageException::class, static fn() => new Message($from(), 's', $body, [1 => $recipient]));
+            throws(InvalidMessageException::class, static fn() => new Message($from(), 's', $body, [$recipient], attachments: ['part' => $part]));
+        },
         'inline parts require HTML and unique IDs' => static function () use ($from, $to): void {
             $a = new Attachment('a.png', 'bytes', 'image/png', 'a@example.org');
             $b = new Attachment('b.png', 'bytes', 'image/png', 'a@example.org');
